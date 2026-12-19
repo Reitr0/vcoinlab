@@ -9,14 +9,29 @@ import VImage from '@src/shared/ui/primitives/VImage';
 export default function TokenIcon({ tokenKey, symbol, className = 'w-12 h-12 rounded-full' }) {
   const snap = useSnapshot(tokenIconStore);
 
-  const iconSource = snap.icons[tokenKey] || snap.icons.fallback;
+  // Try exact key first, then progressively looser keys.
+  // tokenKey is usually "<chainId>:<symbol>:<address>". Fall back to "<chainId>:<symbol>".
+  let iconSource = tokenKey ? snap.icons[String(tokenKey).toLowerCase()] : null;
+  if (!iconSource && tokenKey) {
+    const parts = String(tokenKey).toLowerCase().split(':');
+    if (parts.length >= 2) {
+      const chainSym = `${parts[0]}:${parts[1]}`;
+      iconSource = snap.icons[chainSym];
+    }
+  }
+  if (!iconSource) iconSource = snap.icons.fallback;
+
+  // Some logos (e.g. landscape images with whitespace) look too small with
+  // "contain". Use "cover" for those so they fill the circle / zoom in.
+  const COVER_SYMBOLS = ['RWAT'];
+  const resize = COVER_SYMBOLS.includes(String(symbol || '').toUpperCase()) ? 'cover' : 'contain';
 
   if (iconSource?.uri || typeof iconSource === 'number') {
     return (
       <VImage
         source={iconSource}
         className={className}
-        resizeMode="contain"
+        resizeMode={resize}
       />
     );
   }

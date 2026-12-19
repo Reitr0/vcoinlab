@@ -61,7 +61,7 @@ export const FEATURED = [
     id: 'slxdex',
     title: 'SLX DEX',
     subtitle: 'Decentralized exchange on SLX Network.',
-    url: 'https://slxdex.com/',
+    url: 'https://slxdex.com/v2',
     icon: 'https://i.ibb.co/GC5VBgq/SLX-COIN-241209.png',
   },
   {

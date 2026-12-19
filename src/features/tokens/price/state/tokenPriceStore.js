@@ -13,6 +13,16 @@ import log from '@src/shared/infra/log/logService';
 
 const BINANCE_ENDPOINT = '/api/v3/ticker/24hr';
 
+// App-defined RWAT valuation (USD per token), not a live market quote.
+const FIXED_PRICES = {
+  RWATUSDT: {
+    symbol: 'RWATUSDT',
+    price: 125,
+    lastPrice: 125,
+    priceChangePercent: 0,
+  },
+};
+
 // CoinGecko ID mapping for major coins
 const COINGECKO_IDS = {
   BTC: 'bitcoin',
@@ -45,11 +55,11 @@ const toPair = (s) => String(s || '').toUpperCase();
 export const tokenPriceStore = proxy({
   status: 'idle',   // 'idle' | 'loading' | 'ready' | 'error'
   error: null,
-  prices: {},        // { 'BTCUSDT': { symbol, price, updatedAt }, ... }
+  prices: { ...FIXED_PRICES }, // available even before the first API response
 
-  /** Replace entire map at once */
+  /** Replace prices while keeping app-defined valuations authoritative */
   _replaceAll(map) {
-    this.prices = map || {};
+    this.prices = { ...(map || {}), ...FIXED_PRICES };
   },
 
   /** Fetch ALL tickers from Binance and map by PAIR -> data */
@@ -316,6 +326,7 @@ export const tokenPriceStore = proxy({
       this.prices = {
         ...this.prices,
         ...stockPrices,
+        ...FIXED_PRICES,
       };
       
       console.log('[tokenPriceStore] Stock/forex prices fetched:', Object.keys(stockPrices));

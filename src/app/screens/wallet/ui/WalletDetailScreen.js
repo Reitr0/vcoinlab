@@ -10,6 +10,7 @@ import VPressable from '@src/shared/ui/primitives/VPressable';
 import VIcon from '@src/shared/ui/atoms/VIcon';
 import { appearanceStore } from '@features/settings/appearance/state/appearanceStore';
 import { tokenRegistryStore } from '@features/tokens/registry/state/tokenRegistryStore';
+import { tokenIconStore } from '@features/tokens/icon/state/tokenIconStore';
 import { RowWallet } from '@src/app/screens/wallet/components/RowItem';
 import useWallet from '@src/app/screens/wallet/hooks/useWallet';
 import ChartWebView from '@src/app/screens/wallet/components/ChartWebView';
@@ -86,9 +87,27 @@ export default function WalletDetailScreen({ navigation, route }) {
   // State for chart loading - if chart fails, show token logo instead
   const [chartFailed, setChartFailed] = useState(false);
 
+  // Resolve icon source from tokenIconStore (supports local require images + uri)
+  const iconSource = useMemo(() => {
+    const addr = (asset?.tokenAddress || asset?.address || '').toLowerCase();
+    const sym = (symbol || '').toLowerCase();
+    const ch = (chain || '').toString().toLowerCase();
+    const candidates = [
+      `${ch}:${sym}:${addr}`,
+      asset?.chainId ? `${String(asset.chainId).toLowerCase()}:${sym}:${addr}` : null,
+      `${ch}:${sym}`,
+    ].filter(Boolean);
+    for (const key of candidates) {
+      const src = tokenIconStore.icons[key];
+      if (src) return src;
+    }
+    if (tokenLogo) return { uri: tokenLogo };
+    return null;
+  }, [asset, chain, symbol, tokenLogo]);
+
   // Tokens that don't have chart data on Binance/TradingView
   // Include all Solana X custom tokens (they have "Solana X" in label or specific contract addresses)
-  const NO_CHART_TOKENS = ['XUSDT', 'JYB', 'SLX', 'MEX', 'BUSD'];
+  const NO_CHART_TOKENS = ['XUSDT', 'JYB', 'SLX', 'MEX', 'RWAT', 'BUSD'];
 
   // Solana X custom token addresses (lowercase for comparison)
   const SOLANA_X_ADDRESSES = [
@@ -169,9 +188,9 @@ export default function WalletDetailScreen({ navigation, route }) {
         </View>
       ) : (
         <View style={{ height: 120, alignItems: 'center', justifyContent: 'center' }}>
-          {tokenLogo ? (
+          {iconSource ? (
             <Image
-              source={{ uri: tokenLogo }}
+              source={iconSource}
               style={{ width: 64, height: 64, borderRadius: 32 }}
               resizeMode="contain"
             />

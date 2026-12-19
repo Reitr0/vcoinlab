@@ -64,6 +64,10 @@ function buildIconMap() {
   map["slx:mex:0x1f68b599e176350b920befd12cecad799afa47a0"] = require('@assets/images/mex-logo.jpeg');
   map["781234:usdt:0x2b14d8242b186116b6fd628c65d12559e96d522b"] = { uri: "https://s2.coinmarketcap.com/static/img/coins/64x64/825.png" };
   map["slx:usdt:0x2b14d8242b186116b6fd628c65d12559e96d522b"] = { uri: "https://s2.coinmarketcap.com/static/img/coins/64x64/825.png" };
+  map["781234:rwat:0xd0782dcbb9e8ede6023e9115c8f74976f694c5cd"] = { uri: "https://i.ibb.co.com/Yv4cgWC/rwat-logo.png" };
+  map["slx:rwat:0xd0782dcbb9e8ede6023e9115c8f74976f694c5cd"] = { uri: "https://i.ibb.co.com/Yv4cgWC/rwat-logo.png" };
+  map["781234:rwat"] = { uri: "https://i.ibb.co.com/Yv4cgWC/rwat-logo.png" };
+  map["slx:rwat"] = { uri: "https://i.ibb.co.com/Yv4cgWC/rwat-logo.png" };
 
   // --- Add stock token icons ---
   map["solana:amzn:e29pz9m3ugjfccbsm75o92drjfezschdJMg7ratgxmxe"] = { uri: "https://images.icon-icons.com/91/PNG/512/amazon_16438.png" };

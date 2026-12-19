@@ -24,5 +24,18 @@
         "logo": "https://s2.coinmarketcap.com/static/img/coins/64x64/825.png",
         "label": "TETHER",
         "type": "token"
+    },
+    {
+        "chainId": 781234,
+        "chainName": "SLX Network",
+        "symbol": "RWAT",
+        "name": "RWA-T",
+        "address": "0xd0782Dcbb9E8eDe6023e9115C8F74976f694C5cD",
+        "contractAddress": "0xd0782Dcbb9E8eDe6023e9115C8F74976f694C5cD",
+        "decimals": 18,
+        "binancePair": "RWATUSDT",
+        "logo": "https://i.ibb.co.com/Yv4cgWC/rwat-logo.png",
+        "label": "RWA-T",
+        "type": "token"
     }
 ]

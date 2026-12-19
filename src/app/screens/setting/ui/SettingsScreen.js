@@ -153,7 +153,7 @@ export default function SettingsScreen() {
   // Added Version Footer component
   const renderFooter = () => (
     <View className="py-8 items-center justify-center">
-      <VText className="text-muted text-xs">XPay 2.2.1</VText>
+      <VText className="text-muted text-xs">XPay 2.2.2</VText>
     </View>
   );
 
