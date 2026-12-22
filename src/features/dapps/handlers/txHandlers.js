@@ -1,26 +1,56 @@
 // src/features/browser/services/rpcHandlers/txHandlers.js
-import { formatEther, parseEther } from 'ethers';
+import { Interface, formatEther, parseEther } from 'ethers';
 
 const isHex = (v) => typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v);
 const isNil = (v) => v == null || v === '';
 
-/** value: decimals in ETH -> bigint (wei); hex -> bigint; integer string -> parseEther */
+const ERC20_ABI = new Interface([
+  'function approve(address spender, uint256 amount)',
+  'function transfer(address to, uint256 amount)',
+  'function transferFrom(address from, address to, uint256 amount)',
+]);
+
+function describeCalldata(data) {
+  if (!data || data === '0x') return null;
+  try {
+    const parsed = ERC20_ABI.parseTransaction({ data });
+    if (!parsed) return `Raw calldata (${String(data).slice(0, 10)}...)`;
+    if (parsed.name === 'approve') {
+      const [spender, amount] = parsed.args;
+      const isUnlimited = BigInt(amount) >= (1n << 128n);
+      return `APPROVE spender=${spender} amount=${isUnlimited ? 'UNLIMITED ⚠️' : amount.toString()}`;
+    }
+    if (parsed.name === 'transfer') {
+      const [to, amount] = parsed.args;
+      return `TRANSFER to=${to} rawAmount=${amount.toString()}`;
+    }
+    if (parsed.name === 'transferFrom') {
+      const [src, dst, amount] = parsed.args;
+      return `TRANSFER_FROM from=${src} to=${dst} rawAmount=${amount.toString()}`;
+    }
+    return `${parsed.name}(${parsed.args.join(', ')})`;
+  } catch {
+    return `Contract call selector ${String(data).slice(0, 10)}`;
+  }
+}
+
+/** value: hex -> bigint (wei); decimal with "." -> parseEther; plain integer string -> wei bigint */
 function toWeiValue(v) {
   if (isNil(v)) return undefined;
   if (typeof v === 'bigint') return v;
-  if (typeof v === 'number') return BigInt(v);         // assume already wei (rare)
-  const s = String(v);
+  if (typeof v === 'number') return BigInt(Math.trunc(v));
+  const s = String(v).trim();
   if (isHex(s)) return BigInt(s);
-  // if it looks like a decimal or plain integer, treat it as ETH and convert to wei
-  return parseEther(s); // supports "1", "0.01", etc.
+  if (s.includes('.')) return parseEther(s);
+  return BigInt(s);
 }
 
 /** fee / gas / nonce fields: hex -> bigint; integer string/number -> bigint */
 function toBigInt(v) {
   if (isNil(v)) return undefined;
   if (typeof v === 'bigint') return v;
-  if (typeof v === 'number') return BigInt(v);
-  const s = String(v);
+  if (typeof v === 'number') return BigInt(Math.trunc(v));
+  const s = String(v).trim();
   return isHex(s) ? BigInt(s) : BigInt(s);
 }
 
@@ -28,7 +58,6 @@ function toBigInt(v) {
 function normalizeDappTx(dappTx) {
   const t = { ...dappTx };
 
-  // common fields
   const req = {
     from: t.from ?? undefined,
     to: t.to ?? undefined,
@@ -38,24 +67,19 @@ function normalizeDappTx(dappTx) {
     nonce: toBigInt(t.nonce),
   };
 
-  // normalize type
   let typeNorm;
   if (!isNil(t.type)) {
     typeNorm = isHex(t.type) ? parseInt(t.type, 16) : Number(t.type);
   }
 
   if (typeNorm === 2) {
-    // EIP-1559
     req.type = 2;
     req.maxFeePerGas = toBigInt(t.maxFeePerGas);
     req.maxPriorityFeePerGas = toBigInt(t.maxPriorityFeePerGas);
-    // ignore gasPrice if present
   } else if (typeNorm === 0 || typeNorm === undefined) {
-    // Legacy (or dapp left type blank)
     if (typeNorm === 0) req.type = 0;
     req.gasPrice = toBigInt(t.gasPrice);
   } else {
-    // Unknown type, let ethers decide but keep provided fields
     req.type = typeNorm;
   }
 
@@ -67,20 +91,13 @@ export const txHandlers = (ctx) => ({
     const { walletStore, chainId, activeAddr, confirmDialog, perm, origin } = ctx;
     const tx = params?.[0] || {};
 
-    // SECURITY: require confirmDialog
     if (!confirmDialog) throw new Error('Confirm dialog not available');
-
-    // SECURITY: require connected permission
-    if (!perm?.connected) {
-      throw new Error('Site not connected');
-    }
+    if (!perm?.connected) throw new Error('Site not connected');
 
     if (!tx?.from) throw new Error('Invalid tx');
     if (!activeAddr || activeAddr.toLowerCase() !== String(tx.from).toLowerCase()) {
       throw new Error('Invalid from address');
     }
-
-    // SECURITY: from must match connected address
     if (perm.address && perm.address.toLowerCase() !== String(tx.from).toLowerCase()) {
       throw new Error('Account mismatch');
     }
@@ -89,15 +106,26 @@ export const txHandlers = (ctx) => ({
     const amountEth = (() => {
       try {
         return tx.value ? formatEther(toWeiValue(tx.value)) : '0';
-      } catch { return '0'; }
+      } catch {
+        return '0';
+      }
     })();
 
+    const callSummary = describeCalldata(tx.data);
     const t = ctx.t || ((k, fb) => fb || k);
-    // SECURITY: show site origin in confirm dialog
     const siteLabel = origin || 'Unknown site';
+
     const ok = await confirmDialog(
       t('dappConfirm.sendTransaction', 'Send transaction'),
-      `${siteLabel}\n\n${t('dappConfirm.from', 'From')}: ${tx.from}\n${t('dappConfirm.to', 'To')}: ${toLabel}\n${t('dappConfirm.amount', 'Amount')}: ${amountEth} ETH`
+      [
+        siteLabel,
+        `${t('dappConfirm.from', 'From')}: ${tx.from}`,
+        `${t('dappConfirm.to', 'To')}: ${toLabel}`,
+        `${t('dappConfirm.amount', 'Amount')}: ${amountEth}`,
+        callSummary ? `Call: ${callSummary}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
     );
     if (!ok) throw new Error('User rejected');
 
@@ -112,7 +140,6 @@ export const txHandlers = (ctx) => ({
   async eth_estimateGas(params) {
     const { walletStore, chainId, activeAddr } = ctx;
     const normalized = normalizeDappTx(params?.[0] || {});
-    // Ensure from address is set so RPC doesn't use zero address
     if (!normalized.from && activeAddr) {
       normalized.from = activeAddr;
     }

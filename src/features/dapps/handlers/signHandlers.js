@@ -1,105 +1,54 @@
 // src/features/browser/services/rpcHandlers/signHandlers.js
-import { getBytes, hexlify, Signature } from 'ethers';
-import { CHAIN_ID_TO_FAMILY } from '@src/shared/config/chain/constants';
-
 export const signHandlers = (ctx) => ({
   /**
-   * eth_sign — raw hash signing (no EIP-191 prefix)
-   * params: [address, messageHash]
+   * eth_sign — disabled for security (raw digest signing enables blind tx phishing)
    */
-  async eth_sign(params) {
-    const { walletStore, chainId, activeAddr, confirmDialog, perm, origin } = ctx;
-    const [from, msgHash] = params;
-
-    console.log('🖊️ [eth_sign] chainId:', chainId, 'from:', from, 'activeAddr:', activeAddr);
-
-    // SECURITY: require confirmDialog
-    if (!confirmDialog) throw new Error('Confirm dialog not available');
-
-    // SECURITY: require connected permission
-    if (!perm?.connected) throw new Error('Site not connected');
-
-    // SECURITY: from must match active connected address
-    if (!activeAddr || activeAddr.toLowerCase() !== String(from).toLowerCase())
-      throw new Error('Invalid from address');
-    if (perm.address && perm.address.toLowerCase() !== String(from).toLowerCase())
-      throw new Error('Account mismatch');
-
-    // SECURITY: show site origin + warning
-    const siteLabel = origin || 'Unknown site';
-    const ok = await confirmDialog(
-      'Sign message',
-      `${siteLabel}\n\nSign raw data as ${from}?\n\n⚠️ Warning: eth_sign signs raw data without prefix.`
-    );
-    if (!ok) throw new Error('User rejected');
-
-    const chainIds = [chainId, 781234, 56, 1, 137];
-    const tried = new Set();
-    for (const cid of chainIds) {
-      if (tried.has(cid)) continue;
-      tried.add(cid);
-      try {
-        const chain = CHAIN_ID_TO_FAMILY[cid];
-        if (!chain) continue;
-        const inst = walletStore.instances?.[chain];
-        if (!inst?._wallet?.signingKey) continue;
-
-        const digest = getBytes(msgHash);
-        const sig = inst._wallet.signingKey.sign(digest);
-        const signature = Signature.from(sig).serialized;
-        console.log('✅ [eth_sign] Signed via chain:', chain, '(chainId:', cid, ')');
-        return signature;
-      } catch (e) {
-        console.warn('⚠️ [eth_sign] Failed on chainId', cid, ':', e?.message);
-      }
-    }
-    throw new Error('No wallet instance available for signing');
+  async eth_sign() {
+    throw new Error('eth_sign is disabled for security. Use personal_sign or eth_signTypedData_v4.');
   },
 
   async personal_sign(params) {
     const { walletStore, chainId, activeAddr, confirmDialog, perm, origin } = ctx;
-    let msg, from;
+    const isAddr = (v) => /^0x[0-9a-fA-F]{40}$/.test(v);
     const [a, b] = params;
-    if (String(a).startsWith('0x') && a.length > 42) { msg = a; from = b; } else { from = a; msg = b; }
+    let msg, from;
+    if (isAddr(b)) { msg = a; from = b; }
+    else if (isAddr(a)) { from = a; msg = b; }
+    else { msg = a; from = activeAddr; }
 
-    console.log('🖊️ [personal_sign] chainId:', chainId, 'from:', from, 'activeAddr:', activeAddr);
-
-    // SECURITY: require confirmDialog
     if (!confirmDialog) throw new Error('Confirm dialog not available');
-
-    // SECURITY: require connected permission
     if (!perm?.connected) throw new Error('Site not connected');
-
-    // SECURITY: from must match active connected address
-    if (!activeAddr || activeAddr.toLowerCase() !== String(from).toLowerCase())
+    if (!activeAddr || activeAddr.toLowerCase() !== String(from).toLowerCase()) {
       throw new Error('Invalid from address');
-    if (perm.address && perm.address.toLowerCase() !== String(from).toLowerCase())
+    }
+    if (perm.address && perm.address.toLowerCase() !== String(from).toLowerCase()) {
       throw new Error('Account mismatch');
+    }
 
-    // SECURITY: show site origin
     const siteLabel = origin || 'Unknown site';
-    const ok = await confirmDialog('Sign message', `${siteLabel}\n\nSign as ${from}?`);
+    const preview = (() => {
+      const s = String(msg ?? '');
+      if (s.startsWith('0x')) {
+        try {
+          return Buffer.from(s.slice(2), 'hex').toString('utf8').slice(0, 300);
+        } catch {
+          return s.slice(0, 120);
+        }
+      }
+      return s.slice(0, 300);
+    })();
+
+    const ok = await confirmDialog(
+      'Sign message',
+      `${siteLabel}\n\nAccount: ${from}\n\nMessage:\n${preview}`
+    );
     if (!ok) throw new Error('User rejected');
 
-    const isHex = msg.startsWith('0x');
-    const rawMsg = isHex ? msg : '0x' + Buffer.from(msg, 'utf8').toString('hex');
+    const isHex = String(msg).startsWith('0x');
+    const rawMsg = isHex ? msg : '0x' + Buffer.from(String(msg), 'utf8').toString('hex');
 
-    try {
-      const { signature } = await walletStore.signPersonalMessage(from, rawMsg, chainId);
-      console.log('✅ [personal_sign] Signed on chain:', chainId);
-      return signature;
-    } catch (e) {
-      console.warn('⚠️ [personal_sign] Failed on chain', chainId, ':', e?.message, '— trying fallback chains');
-      const fallbackChains = [781234, 56, 1, 137].filter(c => c !== chainId);
-      for (const altChainId of fallbackChains) {
-        try {
-          const { signature } = await walletStore.signPersonalMessage(from, rawMsg, altChainId);
-          console.log('✅ [personal_sign] Signed via fallback chain:', altChainId);
-          return signature;
-        } catch { /* try next */ }
-      }
-      throw e;
-    }
+    const { signature } = await walletStore.signPersonalMessage(from, rawMsg, chainId);
+    return signature;
   },
 
   async eth_signTypedData_v4(params) {
@@ -108,42 +57,50 @@ export const signHandlers = (ctx) => ({
     let from = params[0], typed = params[1];
     if (!isAddr(from) && isAddr(typed)) [from, typed] = [typed, from];
 
-    console.log('🖊️ [signTypedData_v4] chainId:', chainId, 'from:', from);
-
-    // SECURITY: require confirmDialog
     if (!confirmDialog) throw new Error('Confirm dialog not available');
-
-    // SECURITY: require connected permission
     if (!perm?.connected) throw new Error('Site not connected');
-
-    // SECURITY: from must match active connected address
-    if (!activeAddr || activeAddr.toLowerCase() !== String(from).toLowerCase())
+    if (!activeAddr || activeAddr.toLowerCase() !== String(from).toLowerCase()) {
       throw new Error('Invalid from address');
-    if (perm.address && perm.address.toLowerCase() !== String(from).toLowerCase())
+    }
+    if (perm.address && perm.address.toLowerCase() !== String(from).toLowerCase()) {
       throw new Error('Account mismatch');
-
-    // SECURITY: show site origin
-    const siteLabel = origin || 'Unknown site';
-    const ok = await confirmDialog('Sign typed data', `${siteLabel}\n\nSign structured data as ${from}?`);
-    if (!ok) throw new Error('User rejected');
+    }
 
     const typedJson = typeof typed === 'string' ? typed : JSON.stringify(typed);
-
+    let parsed;
     try {
-      const sig = await walletStore.signTypedDataV4(from, typedJson, chainId);
-      console.log('✅ [signTypedData_v4] Signed on chain:', chainId);
-      return sig;
-    } catch (e) {
-      console.warn('⚠️ [signTypedData_v4] Failed on chain', chainId, ':', e?.message, '— trying fallback');
-      const fallbackChains = [781234, 56, 1, 137].filter(c => c !== chainId);
-      for (const altChainId of fallbackChains) {
-        try {
-          const sig = await walletStore.signTypedDataV4(from, typedJson, altChainId);
-          console.log('✅ [signTypedData_v4] Signed via fallback chain:', altChainId);
-          return sig;
-        } catch { /* try next */ }
-      }
-      throw e;
+      parsed = JSON.parse(typedJson);
+    } catch {
+      throw new Error('Invalid EIP-712 typed data JSON');
     }
+
+    const domainChainId = parsed?.domain?.chainId;
+    if (domainChainId != null && Number(domainChainId) !== Number(chainId)) {
+      throw new Error(`TypedData chainId (${domainChainId}) does not match active chain (${chainId})`);
+    }
+
+    const isPermitLike =
+      String(parsed?.primaryType || '').toLowerCase().includes('permit') ||
+      (parsed?.message && ('spender' in parsed.message || 'permitted' in parsed.message));
+
+    const header = isPermitLike
+      ? 'Sign Permit / Token Allowance (EIP-712)'
+      : 'Sign typed data (EIP-712)';
+
+    const summary = [
+      origin || 'Unknown site',
+      `Account: ${from}`,
+      `PrimaryType: ${parsed?.primaryType || 'Unknown'}`,
+      `VerifyingContract: ${parsed?.domain?.verifyingContract || 'N/A'}`,
+      isPermitLike ? '⚠️ This signature can grant token spending permission.' : null,
+      `Message:\n${JSON.stringify(parsed?.message || {}, null, 2).slice(0, 500)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const ok = await confirmDialog(header, summary);
+    if (!ok) throw new Error('User rejected');
+
+    return await walletStore.signTypedDataV4(from, typedJson, chainId);
   },
 });

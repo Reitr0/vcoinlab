@@ -18,10 +18,9 @@ export const LANGUAGES = [
   { key: 'fr', label: 'Français' },
   { key: 'de', label: 'Deutsch' },
   { key: 'pt', label: 'Português' },
-  { key: 'tr', label: 'Türkçe' },
+  { key: 'zh', label: '简体中文' },
   { key: 'vi', label: 'Tiếng Việt' },
   { key: 'id', label: 'Bahasa Indonesia' },
-  { key: 'zh', label: '简体中文' },
   { key: 'ja', label: '日本語' },
   { key: 'ko', label: '한국어' },
 ];

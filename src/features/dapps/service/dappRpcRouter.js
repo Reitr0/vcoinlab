@@ -1,31 +1,24 @@
-// dappRpcRouter.js — v3.0 (2026-03-18) — SECURITY HARDENED
+// dappRpcRouter.js — v3.1 (2026-12-19) — SECURITY HARDENED
 import { allHandlers } from '@features/dapps/handlers';
 import { CHAIN_ID_TO_FAMILY } from '@src/shared/config/chain/constants';
 import { networkStore } from '@features/network/state/networkStore';
-import { getBytes, Signature } from 'ethers';
+import { getBytes } from 'ethers';
 import axios from 'axios';
+
+// Explicitly blocked high-risk methods (raw blind signing)
+const BLOCKED_METHODS = new Set([
+  'eth_sign',
+]);
 
 // Methods that require valid origin + connected permission + account match
 const PRIVILEGED_METHODS = new Set([
   'eth_sendTransaction',
-  'eth_sign',
   'personal_sign',
   'eth_signTypedData_v4',
   'eth_signTypedData_v3',
   'eth_signTypedData',
   'wallet_switchEthereumChain',
   'wallet_addEthereumChain',
-]);
-
-// Methods that are always allowed (read-only, no signing)
-const PUBLIC_METHODS = new Set([
-  'eth_chainId', 'net_version', 'eth_blockNumber',
-  'eth_getBlockByNumber', 'eth_getBalance', 'eth_gasPrice',
-  'eth_maxPriorityFeePerGas', 'eth_estimateGas', 'eth_call',
-  'eth_getCode', 'eth_getTransactionCount', 'eth_getTransactionReceipt',
-  'eth_getTransactionByHash', 'eth_getLogs',
-  'eth_accounts', 'eth_requestAccounts',
-  'wallet_getPermissions', 'wallet_requestPermissions',
 ]);
 
 function simplifyError(e) {
@@ -45,9 +38,18 @@ function safeOrigin(nativeOrigin) {
   if (!nativeOrigin || typeof nativeOrigin !== 'string') return '';
   try {
     const u = new URL(nativeOrigin);
-    return u.origin; // e.g. "https://example.com"
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    return u.origin;
   } catch {
     return '';
+  }
+}
+
+function isHttpsUrl(url) {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
   }
 }
 
@@ -61,6 +63,12 @@ export function makeDappRpcRouter(deps) {
     const activeAddr = getActiveAddress();
     const origin = safeOrigin(rawOrigin);
 
+    // SECURITY: hard-block dangerous blind-signing methods
+    if (BLOCKED_METHODS.has(method)) {
+      console.warn('[DApp RPC] BLOCKED dangerous method:', method, origin);
+      throw new Error('eth_sign is disabled for security. Use personal_sign or eth_signTypedData_v4.');
+    }
+
     // SECURITY: privileged methods require valid origin
     if (PRIVILEGED_METHODS.has(method)) {
       if (!origin) {
@@ -72,13 +80,16 @@ export function makeDappRpcRouter(deps) {
     const perm = sitePermissions.get(origin) || { connected: false, address: null };
 
     // SECURITY: privileged methods require connected permission + matching account
-    if (PRIVILEGED_METHODS.has(method) && method !== 'eth_requestAccounts') {
+    if (PRIVILEGED_METHODS.has(method)) {
       if (!perm.connected) {
         console.warn('[DApp RPC] BLOCKED: not connected:', method, origin);
         throw new Error('Site not connected. Please connect first.');
       }
-      if (perm.address && activeAddr &&
-          perm.address.toLowerCase() !== activeAddr.toLowerCase()) {
+      if (
+        perm.address &&
+        activeAddr &&
+        perm.address.toLowerCase() !== activeAddr.toLowerCase()
+      ) {
         console.warn('[DApp RPC] BLOCKED: address mismatch:', method);
         throw new Error('Account mismatch. Please reconnect.');
       }
@@ -106,8 +117,8 @@ export function makeDappRpcRouter(deps) {
             ? window.ethereum.providers.find(x => x && x.providerId === '${PROVIDER_ID}')
             : (window.ethereum?.providerId === '${PROVIDER_ID}' ? window.ethereum : null);
           if (p && typeof p._syncState === 'function') {
-            try { 
-              p._syncState(${JSON.stringify(state)}); 
+            try {
+              p._syncState(${JSON.stringify(state)});
             } catch(e){}
           }
         })();
@@ -115,62 +126,48 @@ export function makeDappRpcRouter(deps) {
     };
 
     try {
-      // ── Inline sign handlers (personal_sign, eth_sign) ──
-      if (method === 'personal_sign' || method === 'eth_sign') {
-        let from, msgData;
+      // ── Inline personal_sign handler (EIP-191 only) ──
+      if (method === 'personal_sign') {
         const isAddr = (v) => /^0x[0-9a-fA-F]{40}$/.test(v);
+        const [a, b] = params;
+        let from, msgData;
+        if (isAddr(b)) { msgData = a; from = b; }
+        else if (isAddr(a)) { from = a; msgData = b; }
+        else { msgData = a; from = activeAddr; }
 
-        if (method === 'personal_sign') {
-          const [a, b] = params;
-          if (isAddr(b)) { msgData = a; from = b; }
-          else if (isAddr(a)) { from = a; msgData = b; }
-          else { msgData = a; from = activeAddr; }
-        } else {
-          const [a, b] = params;
-          if (isAddr(a)) { from = a; msgData = b; }
-          else { from = activeAddr; msgData = a; }
-        }
-
-        // SECURITY: verify from matches active connected address
         if (!from || !activeAddr || from.toLowerCase() !== activeAddr.toLowerCase()) {
           throw new Error('Signing address does not match connected account');
         }
 
-        console.log('[sign] method:', method, 'from:', from, 'origin:', origin);
-
-        // SECURITY: always require confirmation for signing
         if (!confirmDialog) throw new Error('Confirm dialog not available');
+
+        const preview = (() => {
+          const s = String(msgData ?? '');
+          if (s.startsWith('0x')) {
+            try {
+              return Buffer.from(s.slice(2), 'hex').toString('utf8').slice(0, 300);
+            } catch {
+              return s.slice(0, 120);
+            }
+          }
+          return s.slice(0, 300);
+        })();
+
         const ok = await confirmDialog(
-          'Sign Message',
-          `${origin || 'Unknown site'} wants to sign as ${String(from).slice(0, 8)}...`
+          'Sign Message (EIP-191)',
+          `${origin}\n\nAccount: ${from}\n\nMessage:\n${preview}`
         );
         if (!ok) throw new Error('User rejected');
 
-        const tryChains = [chainId, 781234, 56, 1, 137];
-        for (const cid of tryChains) {
-          const chain = CHAIN_ID_TO_FAMILY[cid];
-          if (!chain) continue;
-          const inst = walletStore.instances?.[chain];
-          if (!inst?._wallet) continue;
-          if (from && inst._wallet.address.toLowerCase() !== String(from).toLowerCase()) continue;
-          try {
-            let signature;
-            if (method === 'personal_sign') {
-              const isHex = String(msgData).startsWith('0x');
-              const msgBytes = isHex ? getBytes(msgData) : msgData;
-              signature = await inst._wallet.signMessage(msgBytes);
-            } else {
-              const digest = getBytes(msgData);
-              const sig = inst._wallet.signingKey.sign(digest);
-              signature = Signature.from(sig).serialized;
-            }
-            console.log('[sign] OK via', chain);
-            return signature;
-          } catch (e) {
-            console.warn('[sign] fail on', chain, e?.message);
-          }
+        const chain = CHAIN_ID_TO_FAMILY[chainId];
+        const inst = chain ? walletStore.instances?.[chain] : null;
+        if (!inst?._wallet || inst._wallet.address.toLowerCase() !== from.toLowerCase()) {
+          throw new Error('No matching active wallet for current chain. Try reconnecting.');
         }
-        throw new Error('No matching wallet. Try reconnecting.');
+
+        const isHex = String(msgData).startsWith('0x');
+        const msgBytes = isHex ? getBytes(msgData) : msgData;
+        return await inst._wallet.signMessage(msgBytes);
       }
 
       // ── All other handlers ──
@@ -185,15 +182,18 @@ export function makeDappRpcRouter(deps) {
       const family = CHAIN_ID_TO_FAMILY[chainId] || 'ethereum';
       const netConfig = networkStore.getConfig(family);
       const rpcUrl = netConfig?.rpc;
-      if (!rpcUrl) throw new Error('No RPC for chain: ' + family);
+      if (!rpcUrl || !isHttpsUrl(rpcUrl)) {
+        throw new Error('No secure HTTPS RPC configured for chain: ' + family);
+      }
 
-      const { data } = await axios.post(rpcUrl, {
-        jsonrpc: '2.0', id: 1, method, params,
-      }, { timeout: 15000 });
+      const { data } = await axios.post(
+        rpcUrl,
+        { jsonrpc: '2.0', id: 1, method, params },
+        { timeout: 15000 }
+      );
 
       if (data?.error) throw new Error(data.error.message || 'RPC error');
       return data?.result;
-
     } catch (e) {
       console.warn('[DApp RPC]', method, 'error:', String(e?.message || '').substring(0, 150));
       throw simplifyError(e);
